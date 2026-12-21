@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.2.0</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -17,8 +17,8 @@
     <description>Password Vault Backend Application</description>
 
     <properties>
-        <java.version>20</java.version>
-        <jwt.version>0.12.3</jwt.version>
+        <java.version>17</java.version>
+        <jwt.version>0.13.0</jwt.version>
     </properties>
 
     <dependencies>
@@ -81,13 +81,17 @@
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
 
         <!-- Vault (for production secrets) -->
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-vault-config</artifactId>
-            <version>4.1.1</version>
-        </dependency>
+            </dependency>
     </dependencies>
 
     <dependencyManagement>
@@ -95,7 +99,7 @@
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>
-                <version>2023.0.1</version>
+                <version>2026.0.1</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -107,7 +111,6 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
-                <version>3.2.0</version>
                 <executions>
                     <execution>
                         <goals>

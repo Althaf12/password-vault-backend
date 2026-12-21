@@ -37,12 +37,8 @@ public class JwtTokenProvider {
         byte[] keyBytes = deriveKeyBytes(jwtSecret);
         this.secretKey = Keys.hmacShaKeyFor(keyBytes);
 
-        // Log partial secret for debugging (first 4 and last 4 chars only)
-        String masked = jwtSecret.length() > 8
-            ? jwtSecret.substring(0, 4) + "..." + jwtSecret.substring(jwtSecret.length() - 4)
-            : "***";
-        log.info("JwtTokenProvider initialized - secret length: {} chars, preview: {}, derived key length: {} bytes",
-                jwtSecret.length(), masked, keyBytes.length);
+        // Never log any part of the secret
+        log.info("JWT signing key ready ({}-bit)", keyBytes.length * 8);
     }
 
     /**
@@ -114,7 +110,8 @@ public class JwtTokenProvider {
 
             // Check if token is an access token (matches Auth service validation)
             String tokenType = claims.get("type", String.class);
-            if (tokenType != null && !"access".equals(tokenType)) {
+            // Every sign-in token from auth says type=access; refuse anything else, including none
+            if (!"access".equals(tokenType)) {
                 log.warn("JWT token is not an access token, type: {}", tokenType);
                 return false;
             }

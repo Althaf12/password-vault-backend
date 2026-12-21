@@ -2,6 +2,7 @@ package com.passwordvault.backend.service;
 
 import com.passwordvault.backend.dto.*;
 import com.passwordvault.backend.exception.BadRequestException;
+import com.passwordvault.backend.exception.ConflictException;
 import com.passwordvault.backend.exception.ResourceNotFoundException;
 import com.passwordvault.backend.model.*;
 import com.passwordvault.backend.repository.*;
@@ -33,6 +34,14 @@ public class VaultService {
 
     private static final Logger logger = LoggerFactory.getLogger(VaultService.class);
     private static final int MAX_VERSIONS = 20;
+
+    // Argon2id limits, kept in step with the frontend's cryptoService.ts
+    static final int KDF_MIN_ITERATIONS = 2;
+    static final int KDF_MAX_ITERATIONS = 10;
+    static final int KDF_MIN_MEMORY_KB = 19_456;      // 19 MiB, the OWASP minimum
+    static final int KDF_MAX_MEMORY_KB = 1_048_576;   // 1 GiB
+    static final int KDF_MAX_PARALLELISM = 16;
+    static final int KDF_MIN_SALT_BYTES = 16;
 
     private final UserCryptoSettingsRepository cryptoSettingsRepository;
     private final VaultItemRepository vaultItemRepository;
@@ -78,8 +87,13 @@ public class VaultService {
         // This is idempotent: if the user already exists it just updates lastSeenAt.
         ensureUserExists(userId);
 
-        UserCryptoSettings settings = cryptoSettingsRepository.findById(userId)
-                .orElse(new UserCryptoSettings());
+        // Settings are written once (audit H9). Replacing the salt or strength of an existing
+        // vault would make every saved password undecryptable, so a change needs its own
+        // re-encrypting flow, which does not exist yet.
+        if (cryptoSettingsRepository.existsById(userId)) {
+            throw new ConflictException("Vault encryption settings already exist and cannot be replaced");
+        }
+        UserCryptoSettings settings = new UserCryptoSettings();
         settings.setUserId(userId);
         settings.setKdfAlgorithm(req.getKdfAlgorithm().trim().toUpperCase());
         settings.setKdfSalt(Base64.getDecoder().decode(req.getKdfSalt()));
@@ -482,13 +496,28 @@ public class VaultService {
         if (req.getKdfSalt() == null || req.getKdfSalt().isBlank()) {
             throw new BadRequestException("kdfSalt (Base64) is required");
         }
-        if (req.getKdfIterations() <= 0) {
-            throw new BadRequestException("kdfIterations must be positive");
+        if (!"ARGON2ID".equalsIgnoreCase(req.getKdfAlgorithm().trim())) {
+            throw new BadRequestException("kdfAlgorithm must be ARGON2ID");
         }
+        // Same limits as the browser (cryptoService.ts): strong enough to slow guessing,
+        // small enough that no setting can freeze a phone
+        if (req.getKdfIterations() < KDF_MIN_ITERATIONS || req.getKdfIterations() > KDF_MAX_ITERATIONS) {
+            throw new BadRequestException("kdfIterations must be between " + KDF_MIN_ITERATIONS + " and " + KDF_MAX_ITERATIONS);
+        }
+        if (req.getKdfMemoryKb() == null || req.getKdfMemoryKb() < KDF_MIN_MEMORY_KB || req.getKdfMemoryKb() > KDF_MAX_MEMORY_KB) {
+            throw new BadRequestException("kdfMemoryKb must be between " + KDF_MIN_MEMORY_KB + " and " + KDF_MAX_MEMORY_KB);
+        }
+        if (req.getKdfParallelism() == null || req.getKdfParallelism() < 1 || req.getKdfParallelism() > KDF_MAX_PARALLELISM) {
+            throw new BadRequestException("kdfParallelism must be between 1 and " + KDF_MAX_PARALLELISM);
+        }
+        byte[] salt;
         try {
-            Base64.getDecoder().decode(req.getKdfSalt());
+            salt = Base64.getDecoder().decode(req.getKdfSalt());
         } catch (IllegalArgumentException e) {
             throw new BadRequestException("kdfSalt must be valid Base64");
+        }
+        if (salt.length < KDF_MIN_SALT_BYTES || salt.length > 64) {
+            throw new BadRequestException("kdfSalt must be " + KDF_MIN_SALT_BYTES + " to 64 bytes");
         }
     }
 

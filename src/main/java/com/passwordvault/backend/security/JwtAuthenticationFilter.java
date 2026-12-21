@@ -145,8 +145,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         log.debug("Found {} cookies in request", cookies.length);
         for (Cookie cookie : cookies) {
-            log.debug("Cookie: {} = {}", cookie.getName(),
-                    cookie.getName().equals(CookieService.ACCESS_TOKEN_COOKIE) ? "[JWT TOKEN]" : cookie.getValue());
+            // Names only: cookie values include the refresh token
+            log.debug("Cookie present: {}", cookie.getName());
             if (CookieService.ACCESS_TOKEN_COOKIE.equals(cookie.getName())) {
                 log.debug("Found access_token cookie");
                 return cookie.getValue();

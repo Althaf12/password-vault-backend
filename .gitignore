@@ -61,3 +61,8 @@ build/
 # OS specific
 .DS_Store
 Thumbs.db
+
+# Local profile holds real credentials
+src/main/resources/application-local.yml
+project-dump.txt
+*.tgz

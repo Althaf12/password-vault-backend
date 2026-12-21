@@ -2,9 +2,10 @@ package com.passwordvault.backend.controller;
 
 import com.passwordvault.backend.dto.UserRequest;
 import com.passwordvault.backend.dto.UserResponse;
-import com.passwordvault.backend.exception.BadRequestException;
+import com.passwordvault.backend.exception.ForbiddenException;
 import com.passwordvault.backend.exception.UserNotFoundException;
 import com.passwordvault.backend.model.User;
+import com.passwordvault.backend.security.AuthenticatedUserService;
 import com.passwordvault.backend.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,10 +22,27 @@ public class UserController {
     private static final Logger logger = LoggerFactory.getLogger(UserController.class);
 
     private final UserService userService;
+    private final AuthenticatedUserService authenticatedUserService;
 
     @Autowired
-    public UserController(UserService userService) {
+    public UserController(UserService userService, AuthenticatedUserService authenticatedUserService) {
         this.userService = userService;
+        this.authenticatedUserService = authenticatedUserService;
+    }
+
+    /**
+     * Every endpoint here acts on the signed-in user only. The userId the client sends is
+     * optional and, when present, must be the token's own (audit H1).
+     */
+    private String self(String requested) {
+        String current = authenticatedUserService.getCurrentUserId();
+        if (current == null || current.isBlank()) {
+            throw new ForbiddenException("Not signed in");
+        }
+        if (requested != null && !requested.isBlank() && !current.equals(requested.trim())) {
+            throw new ForbiddenException("You can only access your own account");
+        }
+        return current;
     }
 
     /**
@@ -33,11 +51,7 @@ public class UserController {
      */
     @PostMapping("")
     public ResponseEntity<?> createOrUpdateUser(@RequestBody UserRequest request) {
-        if (request == null || request.getUserId() == null || request.getUserId().isBlank()) {
-            logger.warn("createOrUpdateUser called with null or empty userId");
-            throw new BadRequestException("userId is required");
-        }
-        String userId = request.getUserId().trim();
+        String userId = self(request == null ? null : request.getUserId());
         logger.info("createOrUpdateUser called for userId={}", userId);
 
         try {
@@ -65,13 +79,9 @@ public class UserController {
      * Logout — updates lastSeenAt timestamp for the user.
      */
     @PostMapping("/logout")
-    public ResponseEntity<?> logout(@RequestBody Map<String, String> body) {
-        String userId = body.get("userId");
-        if (userId == null || userId.isBlank()) {
-            logger.warn("logout called without userId");
-            throw new BadRequestException("userId is required");
-        }
-        userService.updateLastSeenAt(userId.trim());
+    public ResponseEntity<?> logout(@RequestBody(required = false) Map<String, String> body) {
+        String userId = self(body == null ? null : body.get("userId"));
+        userService.updateLastSeenAt(userId);
         logger.info("User logged out: {}", userId);
         return ResponseEntity.ok(Map.of("status", "success"));
     }
@@ -80,11 +90,8 @@ public class UserController {
      * Delete a user and all their related data.
      */
     @DeleteMapping("/{userId}")
-    public ResponseEntity<?> deleteUser(@PathVariable String userId) {
-        if (userId == null || userId.isBlank()) {
-            logger.warn("deleteUser called with empty userId");
-            throw new BadRequestException("userId is required");
-        }
+    public ResponseEntity<?> deleteUser(@PathVariable("userId") String requestedUserId) {
+        String userId = self(requestedUserId);
         var optUser = userService.findById(userId);
         if (optUser.isEmpty()) {
             logger.warn("deleteUser called for non-existing userId={}", userId);
@@ -100,12 +107,9 @@ public class UserController {
      * Get user details by userId.
      */
     @GetMapping("/{userId}")
-    public ResponseEntity<?> getUserDetails(@PathVariable String userId) {
-        if (userId == null || userId.isBlank()) {
-            logger.warn("getUserDetails called without userId");
-            throw new BadRequestException("userId is required");
-        }
-        var opt = userService.findById(userId.trim());
+    public ResponseEntity<?> getUserDetails(@PathVariable("userId") String requestedUserId) {
+        String userId = self(requestedUserId);
+        var opt = userService.findById(userId);
         if (opt.isEmpty()) {
             logger.warn("getUserDetails: user not found userId={}", userId);
             throw new UserNotFoundException(userId);

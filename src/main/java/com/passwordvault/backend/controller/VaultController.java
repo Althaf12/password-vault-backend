@@ -216,12 +216,19 @@ public class VaultController {
     // Helpers
     // ─────────────────────────────────────────────────────────────────────────
 
+    /**
+     * The visitor's address for the audit log. Behind Cloudflare Tunnel every request arrives from
+     * this machine, and Cloudflare names the visitor in CF-Connecting-IP. That header is trusted only
+     * on such local requests; X-Forwarded-For can be set by anyone, so it is not used.
+     */
     private String getIp(HttpServletRequest req) {
-        String forwarded = req.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+        String remote = req.getRemoteAddr();
+        boolean local = remote != null && (remote.startsWith("127.") || remote.equals("::1") || remote.equals("0:0:0:0:0:0:0:1"));
+        String cf = req.getHeader("CF-Connecting-IP");
+        if (local && cf != null && !cf.isBlank() && cf.length() <= 45) {
+            return cf.trim();
         }
-        return req.getRemoteAddr();
+        return remote;
     }
 
     private String getAgent(HttpServletRequest req) {
