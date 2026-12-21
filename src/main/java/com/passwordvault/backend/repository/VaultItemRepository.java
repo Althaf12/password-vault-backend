@@ -13,5 +13,9 @@ public interface VaultItemRepository extends JpaRepository<VaultItem, Long> {
     List<VaultItem> findByUserIdAndStatusOrderByUpdatedAtDesc(String userId, String status);
 
     Optional<VaultItem> findByVaultItemIdAndUserId(Long vaultItemId, String userId);
+
+    boolean existsByItemUid(String itemUid);
+
+    long countByUserId(String userId);
 }
 

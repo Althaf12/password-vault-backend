@@ -18,6 +18,9 @@ public class CryptoSettingsResponse {
     private int kdfIterations;
     private Integer kdfMemoryKb;
     private Integer kdfParallelism;
+    /** Base64 key check and its IV, or null until the browser has stored one */
+    private String keyCheckEncrypted;
+    private String keyCheckIv;
 
     @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime createdAt;

@@ -54,7 +54,8 @@ class OwnershipAndCryptoTest {
         users = new UserController(userService, auth);
         vault = new VaultService(cryptoRepo, mock(VaultItemRepository.class), mock(VaultItemVersionRepository.class),
                 mock(VaultAuditLogRepository.class), mock(VaultViewSessionRepository.class),
-                mock(DeletedVaultItemRepository.class), mock(AuditService.class), userService);
+                mock(DeletedVaultItemRepository.class), mock(AuditService.class), userService,
+                mock(com.passwordvault.backend.repository.VaultSecurityQuestionSetRepository.class));
         when(cryptoRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 

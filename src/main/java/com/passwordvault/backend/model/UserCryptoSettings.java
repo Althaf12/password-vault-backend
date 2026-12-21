@@ -33,6 +33,13 @@ public class UserCryptoSettings {
     @Column(name = "kdf_parallelism")
     private Integer kdfParallelism;
 
+    /** A fixed value encrypted with the vault key, to recognise the right master password */
+    @Column(name = "key_check_encrypted", columnDefinition = "VARBINARY(255)")
+    private byte[] keyCheckEncrypted;
+
+    @Column(name = "key_check_iv", columnDefinition = "VARBINARY(32)")
+    private byte[] keyCheckIv;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 

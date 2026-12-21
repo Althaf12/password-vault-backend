@@ -22,7 +22,7 @@ public class VaultItem {
     @Column(name = "user_id", nullable = false, length = 100)
     private String userId;
 
-    @Column(name = "title", nullable = false, length = 255)
+    @Column(name = "title", length = 255)
     private String title;
 
     @Column(name = "website_url", length = 500)
@@ -34,6 +34,25 @@ public class VaultItem {
     @Lob
     @Column(name = "notes_encrypted", columnDefinition = "BLOB")
     private byte[] notesEncrypted;
+
+    /** Random ID chosen by the browser; encrypted fields are bound to it (AES-GCM associated data) */
+    @Column(name = "item_uid", length = 36, unique = true)
+    private String itemUid;
+
+    /** Title, website, username and notes, encrypted in the browser as one JSON document */
+    @Lob
+    @Column(name = "meta_encrypted", columnDefinition = "BLOB")
+    private byte[] metaEncrypted;
+
+    @Column(name = "meta_iv", columnDefinition = "VARBINARY(32)")
+    private byte[] metaIv;
+
+    @Column(name = "meta_algo", length = 50)
+    private String metaAlgo;
+
+    /** Newest security-question set, or null when the entry has none */
+    @Column(name = "current_questions_version")
+    private Integer currentQuestionsVersion;
 
     @Column(name = "status", nullable = false, length = 20)
     private String status; // ACTIVE, DELETED

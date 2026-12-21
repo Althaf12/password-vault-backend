@@ -22,6 +22,13 @@ public class VaultItemResponse {
     private String username;
     /** Base64-encoded encrypted notes, or null */
     private String notesEncrypted;
+    /** Browser-chosen UUID the encrypted fields are bound to */
+    private String itemUid;
+    /** Base64 AES-256-GCM ciphertext of {title, websiteUrl, username, notes} */
+    private String metaEncrypted;
+    private String metaIv;
+    private String metaAlgo;
+    private Integer currentQuestionsVersion;
     private String status;
     private int currentVersion;
 

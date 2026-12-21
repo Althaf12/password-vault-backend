@@ -3,6 +3,7 @@ package com.passwordvault.backend.controller;
 import com.passwordvault.backend.dto.*;
 import com.passwordvault.backend.exception.BadRequestException;
 import com.passwordvault.backend.security.AuthenticatedUserService;
+import com.passwordvault.backend.service.VaultMfaService;
 import com.passwordvault.backend.service.VaultService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -50,11 +51,14 @@ public class VaultController {
 
     private final VaultService vaultService;
     private final AuthenticatedUserService authenticatedUserService;
+    private final VaultMfaService mfaService;
 
     public VaultController(VaultService vaultService,
-                           AuthenticatedUserService authenticatedUserService) {
+                           AuthenticatedUserService authenticatedUserService,
+                           VaultMfaService mfaService) {
         this.vaultService = vaultService;
         this.authenticatedUserService = authenticatedUserService;
+        this.mfaService = mfaService;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -140,11 +144,46 @@ public class VaultController {
     public ResponseEntity<VaultItemVersionDetailResponse> getVersion(
             @PathVariable Long vaultItemId,
             @PathVariable int versionNumber,
+            @RequestHeader(value = VaultMfaController.MFA_HEADER, required = false) String mfaCode,
             HttpServletRequest httpRequest) {
         String userId = authenticatedUserService.getCurrentUserId();
+        // Every password view needs the vault authenticator code, not only the master password
+        mfaService.requireCode(userId, mfaCode, getIp(httpRequest), getAgent(httpRequest));
         VaultItemVersionDetailResponse response = vaultService.getVersion(
                 userId, vaultItemId, versionNumber, getIp(httpRequest), getAgent(httpRequest));
         return ResponseEntity.ok(response);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Security questions
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @GetMapping("/items/{vaultItemId}/questions")
+    public ResponseEntity<List<SecurityQuestionSetSummary>> listQuestionSets(@PathVariable Long vaultItemId) {
+        String userId = authenticatedUserService.getCurrentUserId();
+        return ResponseEntity.ok(vaultService.getQuestionSets(userId, vaultItemId));
+    }
+
+    @GetMapping("/items/{vaultItemId}/questions/{versionNumber}")
+    public ResponseEntity<SecurityQuestionSetDetail> getQuestionSet(
+            @PathVariable Long vaultItemId,
+            @PathVariable int versionNumber,
+            @RequestHeader(value = VaultMfaController.MFA_HEADER, required = false) String mfaCode,
+            HttpServletRequest httpRequest) {
+        String userId = authenticatedUserService.getCurrentUserId();
+        mfaService.requireCode(userId, mfaCode, getIp(httpRequest), getAgent(httpRequest));
+        return ResponseEntity.ok(vaultService.getQuestionSet(
+                userId, vaultItemId, versionNumber, getIp(httpRequest), getAgent(httpRequest)));
+    }
+
+    @PostMapping("/items/{vaultItemId}/questions")
+    public ResponseEntity<SecurityQuestionSetDetail> addQuestionSet(
+            @PathVariable Long vaultItemId,
+            @RequestBody SecurityQuestionSetRequest request,
+            HttpServletRequest httpRequest) {
+        String userId = authenticatedUserService.getCurrentUserId();
+        return ResponseEntity.status(HttpStatus.CREATED).body(vaultService.addQuestionSet(
+                userId, vaultItemId, request, getIp(httpRequest), getAgent(httpRequest)));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -221,7 +260,7 @@ public class VaultController {
      * this machine, and Cloudflare names the visitor in CF-Connecting-IP. That header is trusted only
      * on such local requests; X-Forwarded-For can be set by anyone, so it is not used.
      */
-    private String getIp(HttpServletRequest req) {
+    static String getIp(HttpServletRequest req) {
         String remote = req.getRemoteAddr();
         boolean local = remote != null && (remote.startsWith("127.") || remote.equals("::1") || remote.equals("0:0:0:0:0:0:0:1"));
         String cf = req.getHeader("CF-Connecting-IP");
@@ -231,7 +270,7 @@ public class VaultController {
         return remote;
     }
 
-    private String getAgent(HttpServletRequest req) {
+    static String getAgent(HttpServletRequest req) {
         String agent = req.getHeader("User-Agent");
         return agent != null && agent.length() > 500 ? agent.substring(0, 500) : agent;
     }

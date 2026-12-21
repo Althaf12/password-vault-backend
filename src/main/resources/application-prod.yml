@@ -39,4 +39,8 @@ app:
     allowed-origins: ${cors_allowed_origins}
     allow-credentials: true
   allowed-redirect-domains: ${allowed_redirect_domains}
+  mfa:
+    # Encrypts the vault authenticator secrets; separate from auth's mfa_encryption_key.
+    # Startup fails if it is missing from secret/eternivity/auth.
+    encryption-key: ${vault_mfa_encryption_key}
 

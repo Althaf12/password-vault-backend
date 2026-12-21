@@ -53,6 +53,14 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(ex.getMessage(), HttpStatus.CONFLICT);
     }
 
+    @ExceptionHandler(MfaException.class)
+    public ResponseEntity<Map<String, Object>> handleMfaException(MfaException ex, WebRequest request) {
+        logger.warn("Vault MFA {}: {}", ex.getReason(), ex.getMessage());
+        ResponseEntity<Map<String, Object>> response = buildErrorResponse(ex.getMessage(), ex.getReason().status());
+        response.getBody().put("code", ex.getReason().name());
+        return response;
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, Object>> handleIllegalArgumentException(IllegalArgumentException ex, WebRequest request) {
         logger.warn("Illegal argument: {}", ex.getMessage());

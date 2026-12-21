@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 // NOTE: UserService is injected to ensure the user row exists in the `users` table
@@ -34,6 +35,10 @@ public class VaultService {
 
     private static final Logger logger = LoggerFactory.getLogger(VaultService.class);
     private static final int MAX_VERSIONS = 20;
+    private static final int MAX_QUESTION_SETS = 20;
+    private static final int MAX_META_BYTES = 16 * 1024;
+    private static final int MAX_QUESTIONS_BYTES = 48 * 1024;
+    private static final int MAX_KEY_CHECK_BYTES = 128;
 
     // Argon2id limits, kept in step with the frontend's cryptoService.ts
     static final int KDF_MIN_ITERATIONS = 2;
@@ -51,6 +56,7 @@ public class VaultService {
     private final DeletedVaultItemRepository deletedVaultItemRepository;
     private final AuditService auditService;
     private final UserService userService;
+    private final VaultSecurityQuestionSetRepository questionSetRepository;
 
     public VaultService(UserCryptoSettingsRepository cryptoSettingsRepository,
                         VaultItemRepository vaultItemRepository,
@@ -59,7 +65,8 @@ public class VaultService {
                         VaultViewSessionRepository viewSessionRepository,
                         DeletedVaultItemRepository deletedVaultItemRepository,
                         AuditService auditService,
-                        UserService userService) {
+                        UserService userService,
+                        VaultSecurityQuestionSetRepository questionSetRepository) {
         this.cryptoSettingsRepository = cryptoSettingsRepository;
         this.vaultItemRepository = vaultItemRepository;
         this.versionRepository = versionRepository;
@@ -68,6 +75,7 @@ public class VaultService {
         this.deletedVaultItemRepository = deletedVaultItemRepository;
         this.auditService = auditService;
         this.userService = userService;
+        this.questionSetRepository = questionSetRepository;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -106,6 +114,28 @@ public class VaultService {
         return toCryptoSettingsResponse(saved);
     }
 
+    /** True when the user has saved anything, live or in the trash. */
+    public boolean hasAnyItems(String userId) {
+        return vaultItemRepository.countByUserId(userId) > 0;
+    }
+
+    /**
+     * Stores the key check once. It cannot be replaced, for the same reason as the KDF settings:
+     * a wrong one would make the right master password look wrong.
+     */
+    @Transactional
+    public CryptoSettingsResponse saveKeyCheck(String userId, KeyCheckRequest req) {
+        if (req == null) throw new BadRequestException("Request body is required");
+        UserCryptoSettings settings = cryptoSettingsRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vault encryption settings not found"));
+        if (settings.getKeyCheckEncrypted() != null) {
+            throw new ConflictException("The key check already exists and cannot be replaced");
+        }
+        settings.setKeyCheckEncrypted(decodeLimited("keyCheckEncrypted", req.keyCheckEncrypted(), 16, MAX_KEY_CHECK_BYTES));
+        settings.setKeyCheckIv(decodeIv("keyCheckIv", req.keyCheckIv()));
+        return toCryptoSettingsResponse(cryptoSettingsRepository.save(settings));
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Vault Items — CRUD
     // ─────────────────────────────────────────────────────────────────────────
@@ -136,9 +166,17 @@ public class VaultService {
         // 1. Persist vault item
         VaultItem item = new VaultItem();
         item.setUserId(userId);
-        item.setTitle(req.getTitle().trim());
-        item.setWebsiteUrl(req.getWebsiteUrl());
-        item.setUsername(req.getUsername());
+        if (req.getItemUid() != null) {
+            item.setItemUid(validItemUid(req.getItemUid()));
+        }
+        if (req.getMetaEncrypted() != null) {
+            // Details encrypted in the browser: keep no plain copy
+            applyMeta(item, req.getMetaEncrypted(), req.getMetaIv(), req.getMetaAlgo());
+        } else {
+            item.setTitle(req.getTitle().trim());
+            item.setWebsiteUrl(req.getWebsiteUrl());
+            item.setUsername(req.getUsername());
+        }
         item.setNotesEncrypted(decodeBase64OrNull(req.getNotesEncrypted()));
         item.setStatus("ACTIVE");
         item.setCurrentVersion(1);
@@ -163,14 +201,31 @@ public class VaultService {
                                              String ipAddress, String userAgent) {
         VaultItem item = requireOwnedActiveItem(userId, vaultItemId);
 
-        if (req.getTitle() != null && !req.getTitle().isBlank()) {
-            item.setTitle(req.getTitle().trim());
+        if (req.getItemUid() != null) {
+            if (item.getItemUid() == null) {
+                item.setItemUid(validItemUid(req.getItemUid()));
+            } else if (!item.getItemUid().equals(req.getItemUid())) {
+                throw new BadRequestException("itemUid cannot be changed");
+            }
         }
-        if (req.getWebsiteUrl() != null) {
-            item.setWebsiteUrl(req.getWebsiteUrl());
-        }
-        if (req.getUsername() != null) {
-            item.setUsername(req.getUsername());
+        if (req.getMetaEncrypted() != null) {
+            // Encrypting the details (or changing them): the plain columns are cleared for good
+            applyMeta(item, req.getMetaEncrypted(), req.getMetaIv(), req.getMetaAlgo());
+        } else {
+            boolean plainChange = (req.getTitle() != null && !req.getTitle().isBlank())
+                    || req.getWebsiteUrl() != null || req.getUsername() != null;
+            if (plainChange && item.getMetaEncrypted() != null) {
+                throw new BadRequestException("This entry's details are encrypted; send them as metaEncrypted");
+            }
+            if (req.getTitle() != null && !req.getTitle().isBlank()) {
+                item.setTitle(req.getTitle().trim());
+            }
+            if (req.getWebsiteUrl() != null) {
+                item.setWebsiteUrl(req.getWebsiteUrl());
+            }
+            if (req.getUsername() != null) {
+                item.setUsername(req.getUsername());
+            }
         }
         if (req.getNotesEncrypted() != null) {
             item.setNotesEncrypted(decodeBase64OrNull(req.getNotesEncrypted()));
@@ -195,6 +250,7 @@ public class VaultService {
                 .collect(Collectors.toList());
     }
 
+    /** The caller must have checked the vault authenticator code first. */
     public VaultItemVersionDetailResponse getVersion(String userId, Long vaultItemId,
                                                      int versionNumber,
                                                      String ipAddress, String userAgent) {
@@ -250,6 +306,61 @@ public class VaultService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Security questions (one encrypted set per version; the set changes as a whole)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public List<SecurityQuestionSetSummary> getQuestionSets(String userId, Long vaultItemId) {
+        requireOwnedActiveItem(userId, vaultItemId);
+        return questionSetRepository.findByVaultItemIdOrderByVersionNumberDesc(vaultItemId).stream()
+                .map(q -> new SecurityQuestionSetSummary(q.getVersionNumber(), q.getCreatedBy(), q.getCreatedAt()))
+                .collect(Collectors.toList());
+    }
+
+    /** The caller must have checked the vault authenticator code first. */
+    public SecurityQuestionSetDetail getQuestionSet(String userId, Long vaultItemId, int versionNumber,
+                                                    String ipAddress, String userAgent) {
+        requireOwnedActiveItem(userId, vaultItemId);
+        VaultSecurityQuestionSet set = questionSetRepository.findByVaultItemIdAndVersionNumber(vaultItemId, versionNumber)
+                .orElseThrow(() -> new ResourceNotFoundException("Security questions version " + versionNumber + " not found"));
+        auditService.logSuccess(userId, vaultItemId, "VIEW_QUESTIONS", ipAddress, userAgent);
+        return toQuestionSetDetail(set);
+    }
+
+    @Transactional
+    public SecurityQuestionSetDetail addQuestionSet(String userId, Long vaultItemId, SecurityQuestionSetRequest req,
+                                                    String ipAddress, String userAgent) {
+        if (req == null) throw new BadRequestException("Request body is required");
+        VaultItem item = requireOwnedActiveItem(userId, vaultItemId);
+        if (item.getItemUid() == null) {
+            throw new BadRequestException("Unlock the vault once so this entry is upgraded, then try again");
+        }
+        byte[] payload = decodeLimited("payloadEncrypted", req.payloadEncrypted(), 16, MAX_QUESTIONS_BYTES);
+        byte[] iv = decodeIv("payloadIv", req.payloadIv());
+
+        if (questionSetRepository.countByVaultItemId(vaultItemId) >= MAX_QUESTION_SETS) {
+            questionSetRepository.findTopByVaultItemIdOrderByVersionNumberAsc(vaultItemId)
+                    .ifPresent(questionSetRepository::delete);
+        }
+        int next = questionSetRepository.findTopByVaultItemIdOrderByVersionNumberDesc(vaultItemId)
+                .map(q -> q.getVersionNumber() + 1)
+                .orElse(1);
+
+        VaultSecurityQuestionSet set = new VaultSecurityQuestionSet();
+        set.setVaultItemId(vaultItemId);
+        set.setVersionNumber(next);
+        set.setPayloadEncrypted(payload);
+        set.setPayloadIv(iv);
+        set.setEncryptionAlgo(validAlgo(req.encryptionAlgo()));
+        set.setCreatedBy(userId);
+        VaultSecurityQuestionSet saved = questionSetRepository.save(set);
+
+        item.setCurrentQuestionsVersion(next);
+        vaultItemRepository.save(item);
+        auditService.logSuccess(userId, vaultItemId, "ADD_QUESTIONS", ipAddress, userAgent);
+        return toQuestionSetDetail(saved);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Soft Delete / Trash / Restore
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -284,6 +395,10 @@ public class VaultService {
                         resp.setTitle(item.getTitle());
                         resp.setWebsiteUrl(item.getWebsiteUrl());
                         resp.setUsername(item.getUsername());
+                        resp.setItemUid(item.getItemUid());
+                        resp.setMetaEncrypted(encodeBase64OrNull(item.getMetaEncrypted()));
+                        resp.setMetaIv(encodeBase64OrNull(item.getMetaIv()));
+                        resp.setMetaAlgo(item.getMetaAlgo());
                         resp.setOriginalCreatedAt(item.getCreatedAt());
                     });
                     return resp;
@@ -395,9 +510,63 @@ public class VaultService {
         v.setVersionNumber(versionNumber);
         v.setPasswordEncrypted(Base64.getDecoder().decode(passwordEncryptedBase64));
         v.setEncryptionIv(Base64.getDecoder().decode(encryptionIvBase64));
-        v.setEncryptionAlgo(encryptionAlgo);
+        v.setEncryptionAlgo(validAlgo(encryptionAlgo));
         v.setCreatedBy(createdBy);
         return v;
+    }
+
+    private void applyMeta(VaultItem item, String metaEncrypted, String metaIv, String metaAlgo) {
+        if (item.getItemUid() == null) {
+            throw new BadRequestException("itemUid is required with metaEncrypted");
+        }
+        item.setMetaEncrypted(decodeLimited("metaEncrypted", metaEncrypted, 16, MAX_META_BYTES));
+        item.setMetaIv(decodeIv("metaIv", metaIv));
+        item.setMetaAlgo(validAlgo(metaAlgo));
+        item.setTitle(null);
+        item.setWebsiteUrl(null);
+        item.setUsername(null);
+    }
+
+    private String validItemUid(String itemUid) {
+        String normal;
+        try {
+            normal = UUID.fromString(itemUid).toString();
+        } catch (IllegalArgumentException e) {
+            normal = null;
+        }
+        if (normal == null || !normal.equalsIgnoreCase(itemUid)) {
+            throw new BadRequestException("itemUid must be a UUID");
+        }
+        if (vaultItemRepository.existsByItemUid(normal)) {
+            throw new ConflictException("itemUid is already in use");
+        }
+        return normal;
+    }
+
+    private static String validAlgo(String algo) {
+        if (algo == null || algo.isBlank()) return "AES-256-GCM";
+        if (algo.length() > 50 || !algo.matches("[A-Za-z0-9/_.-]+")) {
+            throw new BadRequestException("encryptionAlgo is not valid");
+        }
+        return algo;
+    }
+
+    private static byte[] decodeLimited(String field, String base64, int minBytes, int maxBytes) {
+        if (base64 == null || base64.isBlank()) throw new BadRequestException(field + " (Base64) is required");
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(base64);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(field + " must be valid Base64");
+        }
+        if (bytes.length < minBytes || bytes.length > maxBytes) {
+            throw new BadRequestException(field + " must be " + minBytes + " to " + maxBytes + " bytes");
+        }
+        return bytes;
+    }
+
+    private static byte[] decodeIv(String field, String base64) {
+        return decodeLimited(field, base64, 12, 32);
     }
 
     private byte[] decodeBase64OrNull(String base64) {
@@ -420,6 +589,8 @@ public class VaultService {
         r.setKdfIterations(s.getKdfIterations());
         r.setKdfMemoryKb(s.getKdfMemoryKb());
         r.setKdfParallelism(s.getKdfParallelism());
+        r.setKeyCheckEncrypted(encodeBase64OrNull(s.getKeyCheckEncrypted()));
+        r.setKeyCheckIv(encodeBase64OrNull(s.getKeyCheckIv()));
         r.setCreatedAt(s.getCreatedAt());
         r.setUpdatedAt(s.getUpdatedAt());
         return r;
@@ -433,6 +604,11 @@ public class VaultService {
         r.setWebsiteUrl(item.getWebsiteUrl());
         r.setUsername(item.getUsername());
         r.setNotesEncrypted(encodeBase64OrNull(item.getNotesEncrypted()));
+        r.setItemUid(item.getItemUid());
+        r.setMetaEncrypted(encodeBase64OrNull(item.getMetaEncrypted()));
+        r.setMetaIv(encodeBase64OrNull(item.getMetaIv()));
+        r.setMetaAlgo(item.getMetaAlgo());
+        r.setCurrentQuestionsVersion(item.getCurrentQuestionsVersion());
         r.setStatus(item.getStatus());
         r.setCurrentVersion(item.getCurrentVersion());
         r.setCreatedAt(item.getCreatedAt());
@@ -462,6 +638,13 @@ public class VaultService {
         r.setCreatedBy(v.getCreatedBy());
         r.setCreatedAt(v.getCreatedAt());
         return r;
+    }
+
+    private SecurityQuestionSetDetail toQuestionSetDetail(VaultSecurityQuestionSet q) {
+        return new SecurityQuestionSetDetail(q.getVaultItemId(), q.getVersionNumber(),
+                Base64.getEncoder().encodeToString(q.getPayloadEncrypted()),
+                Base64.getEncoder().encodeToString(q.getPayloadIv()),
+                q.getEncryptionAlgo(), q.getCreatedBy(), q.getCreatedAt());
     }
 
     private AuditLogResponse toAuditLogResponse(VaultAuditLog a) {
@@ -522,8 +705,11 @@ public class VaultService {
     }
 
     private void validateCreateRequest(CreateVaultItemRequest req) {
-        if (req.getTitle() == null || req.getTitle().isBlank()) {
-            throw new BadRequestException("title is required");
+        if (req.getMetaEncrypted() == null && (req.getTitle() == null || req.getTitle().isBlank())) {
+            throw new BadRequestException("title or metaEncrypted is required");
+        }
+        if (req.getMetaEncrypted() != null && req.getItemUid() == null) {
+            throw new BadRequestException("itemUid is required with metaEncrypted");
         }
         if (req.getPasswordEncrypted() == null || req.getPasswordEncrypted().isBlank()) {
             throw new BadRequestException("passwordEncrypted (Base64) is required");

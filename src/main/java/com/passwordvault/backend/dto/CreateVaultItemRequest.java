@@ -21,6 +21,12 @@ public class CreateVaultItemRequest {
     private String username;
     /** Optional Base64-encoded AES-256-GCM encrypted notes */
     private String notesEncrypted;
+    /** Browser-chosen UUID the encrypted fields are bound to */
+    private String itemUid;
+    /** Base64 AES-256-GCM ciphertext of {title, websiteUrl, username, notes} */
+    private String metaEncrypted;
+    private String metaIv;
+    private String metaAlgo;
     /** Base64-encoded encrypted password for the initial version (required) */
     private String passwordEncrypted;
     /** Base64-encoded IV used to encrypt passwordEncrypted (required) */

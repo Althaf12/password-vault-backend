@@ -2,8 +2,10 @@ package com.passwordvault.backend.controller;
 
 import com.passwordvault.backend.dto.CryptoSettingsRequest;
 import com.passwordvault.backend.dto.CryptoSettingsResponse;
+import com.passwordvault.backend.dto.KeyCheckRequest;
 import com.passwordvault.backend.exception.BadRequestException;
 import com.passwordvault.backend.security.AuthenticatedUserService;
+import com.passwordvault.backend.service.VaultMfaService;
 import com.passwordvault.backend.service.VaultService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -27,11 +29,14 @@ public class CryptoSettingsController {
 
     private final VaultService vaultService;
     private final AuthenticatedUserService authenticatedUserService;
+    private final VaultMfaService mfaService;
 
     public CryptoSettingsController(VaultService vaultService,
-                                    AuthenticatedUserService authenticatedUserService) {
+                                    AuthenticatedUserService authenticatedUserService,
+                                    VaultMfaService mfaService) {
         this.vaultService = vaultService;
         this.authenticatedUserService = authenticatedUserService;
+        this.mfaService = mfaService;
     }
 
     @GetMapping
@@ -40,6 +45,22 @@ public class CryptoSettingsController {
         return vaultService.getCryptoSettings(userId)
                 .<ResponseEntity<?>>map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    /**
+     * Stores the key check once. Without saved entries there is nothing to protect; with them, an
+     * authenticator code is required, so a stolen session cannot plant a wrong check.
+     */
+    @PutMapping("/key-check")
+    public ResponseEntity<CryptoSettingsResponse> saveKeyCheck(
+            @RequestBody KeyCheckRequest request,
+            @RequestHeader(value = VaultMfaController.MFA_HEADER, required = false) String mfaCode,
+            HttpServletRequest httpRequest) {
+        String userId = authenticatedUserService.getCurrentUserId();
+        if (vaultService.hasAnyItems(userId)) {
+            mfaService.requireCode(userId, mfaCode, VaultController.getIp(httpRequest), VaultController.getAgent(httpRequest));
+        }
+        return ResponseEntity.ok(vaultService.saveKeyCheck(userId, request));
     }
 
     @PutMapping
