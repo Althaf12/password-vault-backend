@@ -66,12 +66,6 @@ public class UserService {
         return userRepository.existsByUserId(userId);
     }
 
-    @CacheEvict(allEntries = true)
-    public void deleteUser(String userId) {
-        logger.info("Deleting user: {}", userId);
-        userRepository.deleteById(userId);
-    }
-
     /**
      * Update last_seen_at timestamp (called on logout)
      */

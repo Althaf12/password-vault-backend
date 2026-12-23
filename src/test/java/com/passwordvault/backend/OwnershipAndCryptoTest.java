@@ -65,12 +65,6 @@ class OwnershipAndCryptoTest {
     }
 
     @Test
-    void cannotDeleteAnotherUser() {
-        assertThatThrownBy(() -> users.deleteUser(OTHER)).isInstanceOf(ForbiddenException.class);
-        verify(userService, never()).deleteUser(anyString());
-    }
-
-    @Test
     void canReadOwnAccount() {
         assertThat(users.getUserDetails(ME).getStatusCode().is2xxSuccessful()).isTrue();
     }

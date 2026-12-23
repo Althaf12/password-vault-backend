@@ -87,23 +87,6 @@ public class UserController {
     }
 
     /**
-     * Delete a user and all their related data.
-     */
-    @DeleteMapping("/{userId}")
-    public ResponseEntity<?> deleteUser(@PathVariable("userId") String requestedUserId) {
-        String userId = self(requestedUserId);
-        var optUser = userService.findById(userId);
-        if (optUser.isEmpty()) {
-            logger.warn("deleteUser called for non-existing userId={}", userId);
-            throw new UserNotFoundException(userId);
-        }
-        // TODO: Delete all app-specific data for this user before deleting the user
-        userService.deleteUser(userId);
-        logger.info("Deleted user for userId={}", userId);
-        return ResponseEntity.ok(Map.of("status", "success"));
-    }
-
-    /**
      * Get user details by userId.
      */
     @GetMapping("/{userId}")
