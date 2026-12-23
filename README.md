@@ -1,82 +1,27 @@
-# Password Vault Backend
+# Password Vault backend
 
-A Java Spring Boot backend application with a clean package structure for managing password vaults.
+Spring Boot 4.2 (compiled for Java 17), MariaDB 10.11 through the MySQL driver. Port 8082.
+Sign-in is the shared Eternivity `access_token` cookie, validated with the common `jwt.secret`.
 
-## Project Structure
+The server never sees plaintext passwords or the master password. The browser encrypts everything, and this
+service stores the ciphertext, IVs and key-derivation settings.
+
+- `/api/vault`: items, password versions, security questions, trash, audit log and view history
+- `/api/vault/crypto-settings`: key-derivation settings, saved once only
+- `/api/vault/mfa`: the vault's own authenticator. Reading a password or security questions needs its current code
+  in the `X-Vault-MFA` header.
+
+## Database
+
+There is no Flyway here. Schema changes are SQL files in `db/`, run by hand. Keep them additive, so the deployed
+version keeps working.
+
+## Run
 
 ```
-src/main/java/com/passwordvault/backend/
-├── controller/         # REST API controllers
-├── dto/               # Data Transfer Objects
-├── model/             # JPA Entity classes
-├── repository/        # Spring Data JPA repositories
-├── service/           # Business logic layer
-└── PasswordVaultBackendApplication.java  # Main application class
+mvn verify
+mvn spring-boot:run -Dspring-boot.run.profiles=local   # needs src/main/resources/application-local.yml (git-ignored)
 ```
 
-## Technology Stack
-
-- **Java**: 17
-- **Spring Boot**: 3.2.1
-- **Spring Data JPA**: For database operations
-- **H2 Database**: In-memory database for development
-- **Maven**: Build and dependency management
-
-## Package Description
-
-### Controller
-Contains REST API endpoints for handling HTTP requests. Example: `UserController` provides CRUD operations for users.
-
-### Model
-Contains JPA entity classes that map to database tables. Example: `User` entity.
-
-### DTO (Data Transfer Objects)
-Contains objects used for transferring data between layers. Example: `UserDTO` for API responses.
-
-### Repository
-Contains Spring Data JPA repository interfaces for database access. Example: `UserRepository` extends `JpaRepository`.
-
-### Service
-Contains business logic and service layer. Example: `UserService` handles user-related operations.
-
-## Getting Started
-
-### Prerequisites
-- Java 17 or higher
-- Maven 3.6 or higher
-
-### Build the Project
-```bash
-mvn clean compile
-```
-
-### Run Tests
-```bash
-mvn test
-```
-
-### Run the Application
-```bash
-mvn spring-boot:run
-```
-
-The application will start on `http://localhost:8080`
-
-### API Endpoints
-
-- `GET /api/users` - Get all users
-- `GET /api/users/{id}` - Get user by ID
-- `POST /api/users` - Create a new user
-- `PUT /api/users/{id}` - Update user
-- `DELETE /api/users/{id}` - Delete user
-
-### H2 Console
-
-Access the H2 database console at: `http://localhost:8080/h2-console`
-- JDBC URL: `jdbc:h2:mem:passwordvault`
-- Username: `sa`
-- Password: (leave empty)
-
-## Configuration
-
-Application configuration can be found in `src/main/resources/application.properties`
+It does not start without `app.mfa.encryption-key` (in production, `vault_mfa_encryption_key` in HashiCorp Vault).
+Pushes to `main` deploy to the Pi.
