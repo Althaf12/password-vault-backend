@@ -23,5 +23,6 @@ mvn verify
 mvn spring-boot:run -Dspring-boot.run.profiles=local   # needs src/main/resources/application-local.yml (git-ignored)
 ```
 
-It does not start without `app.mfa.encryption-key` (in production, `vault_mfa_encryption_key` in HashiCorp Vault).
-Pushes to `main` deploy to the Pi.
+It does not start without `app.mfa.encryption-key` (in production, the secret `vault_mfa_encryption_key`).
+Pushes to `main` are tested and built on GitHub, then installed on the production server, which goes back to the
+previous release if the new one does not start. Pushes to `develop` go to the test server.
